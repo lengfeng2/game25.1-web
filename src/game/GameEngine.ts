@@ -45,10 +45,14 @@ export class GameEngine {
 
   private player1Progress: PlayerProgress = { lap: 0, checkpoint: 0, totalProgress: 0 }
   private player2Progress: PlayerProgress = { lap: 0, checkpoint: 0, totalProgress: 0 }
-  private lastCheckpoint1: number = -1
-  private lastCheckpoint2: number = -1
-  private crossedStartFinish1: boolean = false
-  private crossedStartFinish2: boolean = false
+  
+  private allTrackPoints: { x: number; y: number }[] = []
+  private segmentDistances: number[] = []
+  private segmentStartDistances: number[] = []
+  private trackLength: number = 0
+  
+  private player1LastDist: number = 0
+  private player2LastDist: number = 0
 
   constructor(config: GameEngineConfig) {
     const canvas = document.getElementById(config.canvasId) as HTMLCanvasElement
@@ -66,6 +70,8 @@ export class GameEngine {
       throw new Error(`Track ${config.trackId} not found`)
     }
     this.track = new Track(trackDef)
+
+    this.initializeTrackData(trackDef)
 
     const startPoint = trackDef.segments[0].points[0]
     const nextPoint = trackDef.segments[0].points[1]
@@ -99,11 +105,82 @@ export class GameEngine {
     )
     this.vehicle2.setAngle(angle)
 
+    this.player1LastDist = 0
+    this.player2LastDist = 0
+
     this.app.stage.addChild(this.track.container)
     this.app.stage.addChild(this.vehicle1.sprite)
     this.app.stage.addChild(this.vehicle2.sprite)
 
     this.createItemBoxes()
+  }
+
+  private initializeTrackData(trackDef: any): void {
+    this.allTrackPoints = []
+    this.segmentDistances = []
+    this.segmentStartDistances = []
+    
+    for (const segment of trackDef.segments) {
+      for (const point of segment.points) {
+        this.allTrackPoints.push({ x: point.x, y: point.y })
+      }
+    }
+    
+    this.trackLength = 0
+    this.segmentStartDistances.push(0)
+    
+    for (let i = 0; i < this.allTrackPoints.length; i++) {
+      const p1 = this.allTrackPoints[i]
+      const p2 = this.allTrackPoints[(i + 1) % this.allTrackPoints.length]
+      const dx = p2.x - p1.x
+      const dy = p2.y - p1.y
+      const dist = Math.sqrt(dx * dx + dy * dy)
+      this.segmentDistances.push(dist)
+      this.trackLength += dist
+      this.segmentStartDistances.push(this.trackLength)
+    }
+  }
+
+  private getDistanceAlongTrack(x: number, y: number): { distance: number; segmentIndex: number } {
+    let closestDist = Infinity
+    let closestSegmentIndex = 0
+    let closestParam = 0
+
+    for (let i = 0; i < this.allTrackPoints.length; i++) {
+      const p1 = this.allTrackPoints[i]
+      const p2 = this.allTrackPoints[(i + 1) % this.allTrackPoints.length]
+
+      const A = x - p1.x
+      const B = y - p1.y
+      const C = p2.x - p1.x
+      const D = p2.y - p1.y
+
+      const dot = A * C + B * D
+      const lenSq = C * C + D * D
+      let param = -1
+
+      if (lenSq !== 0) param = dot / lenSq
+
+      param = Math.max(0, Math.min(1, param))
+
+      const xx = p1.x + param * C
+      const yy = p1.y + param * D
+
+      const dx = x - xx
+      const dy = y - yy
+      const dist = Math.sqrt(dx * dx + dy * dy)
+
+      if (dist < closestDist) {
+        closestDist = dist
+        closestSegmentIndex = i
+        closestParam = param
+      }
+    }
+
+    const distanceAlongSegment = closestParam * this.segmentDistances[closestSegmentIndex]
+    const totalDistance = this.segmentStartDistances[closestSegmentIndex] + distanceAlongSegment
+
+    return { distance: totalDistance, segmentIndex: closestSegmentIndex }
   }
 
   private createItemBoxes(): void {
@@ -173,111 +250,38 @@ export class GameEngine {
   private updateProgress(deltaTime: number): void {
     const pos1 = this.vehicle1.getPosition()
     const pos2 = this.vehicle2.getPosition()
-    const checkpoints = this.track.getCheckpoints()
-    const startFinish = this.track.getStartFinishLine()
-    const totalCheckpoints = checkpoints.length
 
-    this.updatePlayerProgress(
-      pos1,
-      this.player1Progress,
-      this.lastCheckpoint1,
-      this.crossedStartFinish1,
-      (checkpoint, isLap) => {
-        if (isLap) {
-          this.player1Progress.lap++
-          this.player1Progress.checkpoint = 0
-          this.lastCheckpoint1 = -1
-          this.crossedStartFinish1 = false
-          
-          if (this.callback) {
-            this.callback('lap', { playerId: 1, lap: this.player1Progress.lap })
-          }
-        } else if (checkpoint !== this.lastCheckpoint1) {
-          this.player1Progress.checkpoint = checkpoint
-          this.lastCheckpoint1 = checkpoint
-          
-          if (this.callback) {
-            this.callback('checkpoint', { playerId: 1, checkpoint })
-          }
-        }
-      },
-      checkpoints,
-      startFinish,
-      totalCheckpoints,
-      1
-    )
+    const player1DistData = this.getDistanceAlongTrack(pos1.x, pos1.y)
+    const player2DistData = this.getDistanceAlongTrack(pos2.x, pos2.y)
 
-    this.updatePlayerProgress(
-      pos2,
-      this.player2Progress,
-      this.lastCheckpoint2,
-      this.crossedStartFinish2,
-      (checkpoint, isLap) => {
-        if (isLap) {
-          this.player2Progress.lap++
-          this.player2Progress.checkpoint = 0
-          this.lastCheckpoint2 = -1
-          this.crossedStartFinish2 = false
-          
-          if (this.callback) {
-            this.callback('lap', { playerId: 2, lap: this.player2Progress.lap })
-          }
-        } else if (checkpoint !== this.lastCheckpoint2) {
-          this.player2Progress.checkpoint = checkpoint
-          this.lastCheckpoint2 = checkpoint
-          
-          if (this.callback) {
-            this.callback('checkpoint', { playerId: 2, checkpoint })
-          }
-        }
-      },
-      checkpoints,
-      startFinish,
-      totalCheckpoints,
-      2
-    )
-  }
+    this.player1Progress.totalProgress = player1DistData.distance
+    this.player2Progress.totalProgress = player2DistData.distance
 
-  private updatePlayerProgress(
-    pos: { x: number; y: number },
-    progress: PlayerProgress,
-    lastCheckpoint: number,
-    crossedStartFinish: boolean,
-    onProgress: (checkpoint: number, isLap: boolean) => void,
-    checkpoints: PIXI.Rectangle[],
-    startFinish: PIXI.Rectangle,
-    totalCheckpoints: number,
-    playerId: number
-  ): void {
-    for (let i = 0; i < checkpoints.length; i++) {
-      if (checkpoints[i].contains(pos.x, pos.y)) {
-        const expectedNext = (lastCheckpoint + 1) % totalCheckpoints
-        
-        if (i === expectedNext || (lastCheckpoint === totalCheckpoints - 1 && i === 0)) {
-          onProgress(i, false)
-        }
-        break
-      }
-    }
-
-    if (startFinish.contains(pos.x, pos.y)) {
-      if (!crossedStartFinish) {
-        if (playerId === 1) {
-          this.crossedStartFinish1 = true
-        } else {
-          this.crossedStartFinish2 = true
-        }
-
-        if (lastCheckpoint === totalCheckpoints - 1) {
-          onProgress(-1, true)
+    if (this.trackLength > 0) {
+      const currentDist1 = player1DistData.distance
+      const currentDist2 = player2DistData.distance
+      
+      const wasNearEnd1 = this.player1LastDist > this.trackLength * 0.7
+      const isNearStart1 = currentDist1 < this.trackLength * 0.3
+      
+      if (wasNearEnd1 && isNearStart1) {
+        this.player1Progress.lap++
+        if (this.callback) {
+          this.callback('lap', { playerId: 1, lap: this.player1Progress.lap })
         }
       }
-    } else {
-      if (playerId === 1) {
-        this.crossedStartFinish1 = false
-      } else {
-        this.crossedStartFinish2 = false
+      this.player1LastDist = currentDist1
+      
+      const wasNearEnd2 = this.player2LastDist > this.trackLength * 0.7
+      const isNearStart2 = currentDist2 < this.trackLength * 0.3
+      
+      if (wasNearEnd2 && isNearStart2) {
+        this.player2Progress.lap++
+        if (this.callback) {
+          this.callback('lap', { playerId: 2, lap: this.player2Progress.lap })
+        }
       }
+      this.player2LastDist = currentDist2
     }
   }
 
@@ -428,13 +432,12 @@ export class GameEngine {
   }
 
   private getClosestTrackPoint(x: number, y: number): { x: number; y: number } | null {
-    const allPoints = this.track.getAllPoints()
     let closestPoint: { x: number; y: number } | null = null
     let closestDist = Infinity
 
-    for (let i = 0; i < allPoints.length; i++) {
-      const p1 = allPoints[i]
-      const p2 = allPoints[(i + 1) % allPoints.length]
+    for (let i = 0; i < this.allTrackPoints.length; i++) {
+      const p1 = this.allTrackPoints[i]
+      const p2 = this.allTrackPoints[(i + 1) % this.allTrackPoints.length]
 
       const A = x - p1.x
       const B = y - p1.y
@@ -447,18 +450,10 @@ export class GameEngine {
 
       if (lenSq !== 0) param = dot / lenSq
 
-      let xx, yy
+      param = Math.max(0, Math.min(1, param))
 
-      if (param < 0) {
-        xx = p1.x
-        yy = p1.y
-      } else if (param > 1) {
-        xx = p2.x
-        yy = p2.y
-      } else {
-        xx = p1.x + param * C
-        yy = p1.y + param * D
-      }
+      const xx = p1.x + param * C
+      const yy = p1.y + param * D
 
       const dx = x - xx
       const dy = y - yy

@@ -125,21 +125,28 @@ export class Vehicle {
       this.state.speed = Math.max(this.state.speed - this.state.acceleration * 0.15, -1)
     }
 
-    if (this.input.drift && this.state.speed > 2) {
+    const isDrifting = this.input.drift && this.state.speed > 2
+    
+    if (isDrifting) {
       if (!this.state.isDrifting) {
         this.state.isDrifting = true
         this.state.driftAngle = 0
       }
       
-      const turnDirection = this.input.left ? -1 : this.input.right ? 1 : 0
+      const turnDirection = this.input.left ? -1 : (this.input.right ? 1 : 0)
+      
       if (turnDirection !== 0) {
-        this.state.driftAngle += turnDirection * 0.02 * DRIFT_TURN_MULTIPLIER * dt
-        this.state.driftAngle = Math.max(-0.3, Math.min(0.3, this.state.driftAngle))
+        const driftTurnRate = 0.015 * DRIFT_TURN_MULTIPLIER
+        this.state.driftAngle += turnDirection * driftTurnRate * dt
+        this.state.driftAngle = Math.max(-0.25, Math.min(0.25, this.state.driftAngle))
         
         this.state.driftMeter = Math.min(this.state.driftMeter + 0.5 * dt, MAX_DRIFT_METER)
+        
+        const additionalTurn = turnDirection * TURN_SPEED * 0.8 * (this.state.speed > 0 ? 1 : -1) * dt
+        this.state.angle += additionalTurn
       }
       
-      this.state.speed *= Math.pow(DRIFT_SPEED_LOSS, dt)
+      this.state.speed *= Math.pow(0.998, dt)
     } else {
       if (this.state.isDrifting) {
         if (this.state.driftMeter >= DRIFT_BOOST_THRESHOLD) {
@@ -158,8 +165,9 @@ export class Vehicle {
       }
     }
 
-    if (this.state.isDrifting) {
-      this.state.angle += this.state.driftAngle * dt
+    if (this.state.isDrifting && Math.abs(this.state.driftAngle) > 0.01) {
+      const baseTurn = this.state.driftAngle * 0.4
+      this.state.angle += baseTurn * dt
     }
 
     if (this.isBoosting) {
@@ -173,8 +181,9 @@ export class Vehicle {
       this.state.speed *= Math.pow(DRAG, dt)
     }
 
-    this.state.x += Math.cos(this.state.angle) * this.state.speed * dt
-    this.state.y += Math.sin(this.state.angle) * this.state.speed * dt
+    const currentSpeed = Math.max(this.state.speed, 0)
+    this.state.x += Math.cos(this.state.angle) * currentSpeed * dt
+    this.state.y += Math.sin(this.state.angle) * currentSpeed * dt
 
     this.sprite.position.set(this.state.x, this.state.y)
     this.sprite.rotation = this.state.angle
