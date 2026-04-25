@@ -384,10 +384,93 @@ export class GameEngine {
 
     this.projectiles.forEach(proj => proj.update(deltaTime))
 
+    this.checkTrackBoundaries()
     this.updateProgress(deltaTime)
     this.checkCollisions(deltaTime)
 
     requestAnimationFrame(this.gameLoop)
+  }
+
+  private checkTrackBoundaries(): void {
+    this.enforceTrackBoundary(this.vehicle1)
+    this.enforceTrackBoundary(this.vehicle2)
+  }
+
+  private enforceTrackBoundary(vehicle: Vehicle): void {
+    const pos = vehicle.getPosition()
+    
+    if (pos.x < 0 || pos.x > 1200 || pos.y < 0 || pos.y > 800) {
+      const clampedX = Math.max(30, Math.min(1170, pos.x))
+      const clampedY = Math.max(30, Math.min(770, pos.y))
+      vehicle.setPosition(clampedX, clampedY)
+      vehicle.state.speed *= 0.5
+      return
+    }
+    
+    if (!this.track.isOnTrack(pos.x, pos.y)) {
+      const trackPoint = this.getClosestTrackPoint(pos.x, pos.y)
+      
+      if (trackPoint) {
+        const dx = trackPoint.x - pos.x
+        const dy = trackPoint.y - pos.y
+        const dist = Math.sqrt(dx * dx + dy * dy)
+        
+        if (dist > 5) {
+          const pushX = (dx / dist) * 2
+          const pushY = (dy / dist) * 2
+          vehicle.state.x += pushX
+          vehicle.state.y += pushY
+        }
+        
+        vehicle.state.speed *= 0.96
+      }
+    }
+  }
+
+  private getClosestTrackPoint(x: number, y: number): { x: number; y: number } | null {
+    const allPoints = this.track.getAllPoints()
+    let closestPoint: { x: number; y: number } | null = null
+    let closestDist = Infinity
+
+    for (let i = 0; i < allPoints.length; i++) {
+      const p1 = allPoints[i]
+      const p2 = allPoints[(i + 1) % allPoints.length]
+
+      const A = x - p1.x
+      const B = y - p1.y
+      const C = p2.x - p1.x
+      const D = p2.y - p1.y
+
+      const dot = A * C + B * D
+      const lenSq = C * C + D * D
+      let param = -1
+
+      if (lenSq !== 0) param = dot / lenSq
+
+      let xx, yy
+
+      if (param < 0) {
+        xx = p1.x
+        yy = p1.y
+      } else if (param > 1) {
+        xx = p2.x
+        yy = p2.y
+      } else {
+        xx = p1.x + param * C
+        yy = p1.y + param * D
+      }
+
+      const dx = x - xx
+      const dy = y - yy
+      const dist = Math.sqrt(dx * dx + dy * dy)
+
+      if (dist < closestDist) {
+        closestDist = dist
+        closestPoint = { x: xx, y: yy }
+      }
+    }
+
+    return closestPoint
   }
 
   public start(): void {

@@ -396,10 +396,20 @@ const finishGame = (winnerId: number) => {
 }
 
 onMounted(() => {
+  if (!selectedTrack.value) {
+    router.push('/track')
+    return
+  }
+  
   window.addEventListener('keydown', handleKeyDown)
   window.addEventListener('keyup', handleKeyUp)
   
   initGame()
+  
+  if (!gameEngine) {
+    router.push('/track')
+    return
+  }
   
   setTimeout(() => {
     startCountdown()
